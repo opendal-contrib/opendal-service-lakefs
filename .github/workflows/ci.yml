@@ -64,3 +64,40 @@ jobs:
         env:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --no-deps
+
+      - name: Generate lockfile
+        if: matrix.toolchain == 'stable'
+        run: cargo generate-lockfile
+
+      - name: Package and verify archive
+        if: matrix.toolchain == 'stable'
+        run: |
+          set -euo pipefail
+          for file in LICENSE NOTICE; do
+            if [ ! -f "$file" ] || [ -L "$file" ]; then
+              echo "${file} must be a regular file at the repository root" >&2
+              exit 1
+            fi
+          done
+          dangling="$(find . -path ./.git -prune -o -type l ! -exec test -e {} \; -print)"
+          if [ -n "$dangling" ]; then
+            echo "dangling symlinks found:" >&2
+            echo "$dangling" >&2
+            exit 1
+          fi
+          cargo package --locked
+          metadata="$(cargo metadata --no-deps --locked --format-version 1)"
+          version="$(jq -r '.packages[] | select(.name == "opendal-service-lakefs") | .version' <<<"$metadata")"
+          target_directory="$(jq -r '.target_directory' <<<"$metadata")"
+          archive="${target_directory}/package/opendal-service-lakefs-${version}.crate"
+          contents="$(tar -tzf "$archive")"
+          for file in LICENSE NOTICE; do
+            if ! grep -qx "opendal-service-lakefs-${version}/${file}" <<<"$contents"; then
+              echo "package archive is missing ${file}" >&2
+              exit 1
+            fi
+          done
+          if tar -tvzf "$archive" | grep '^l' >/dev/null; then
+            echo "package archive contains a symlink" >&2
+            exit 1
+          fi

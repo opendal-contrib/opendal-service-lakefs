@@ -109,7 +109,7 @@ impl oio::PageList for LakefsLister {
             }
 
             let path = if entry_type == EntryMode::DIR {
-                format!("{}/", status.path)
+                format!("{}/", status.path.trim_end_matches('/'))
             } else {
                 status.path.clone()
             };

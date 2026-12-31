@@ -101,3 +101,21 @@ jobs:
             echo "package archive contains a symlink" >&2
             exit 1
           fi
+
+  behavior:
+    name: lakeFS behavior tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust 1.95
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.95"
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run lakeFS behavior test
+        run: bash tests/run-lakefs.sh

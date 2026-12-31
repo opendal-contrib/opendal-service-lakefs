@@ -68,6 +68,25 @@ The builder accepts `endpoint`, `repository`, `branch`, `root`, `username`,
 and `password`. `endpoint`, `repository`, `username`, and `password` are
 required. `branch` defaults to `main`, and `root` defaults to `/`.
 
+## Behavior tests
+
+`tests/lakefs.rs` is an ignored integration test that exercises write, stat,
+range reads, copy, listing relative keys, and delete against a real lakeFS
+server. It creates and removes its own disposable repository, branch, and root.
+
+Run it locally against a disposable official lakeFS quickstart container with
+local metadata and storage on an isolated loopback port:
+
+```shell
+bash tests/run-lakefs.sh
+```
+
+The script starts the pinned `treeverse/lakefs:1.89.1` container with
+`run --quickstart`, waits for its health endpoint, reads the quickstart
+credentials from its startup output, runs the ignored test, and removes the
+container and its data on exit. It uses only loopback and job-local state; no
+shared services or external credentials are required.
+
 ## Documentation
 
 - [Rust API documentation](https://docs.rs/opendal-service-lakefs)

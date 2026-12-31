@@ -71,8 +71,9 @@ required. `branch` defaults to `main`, and `root` defaults to `/`.
 ## Behavior tests
 
 `tests/lakefs.rs` is an ignored integration test that exercises write, stat,
-range reads, copy, listing relative keys, and delete against a real lakeFS
-server. It creates and removes its own disposable repository, branch, and root.
+range reads, copy, paginated relative listing, directory markers, and delete
+against a real lakeFS server. It creates and removes its own disposable
+repository, branch, and roots.
 
 Run it locally against a disposable official lakeFS quickstart container with
 local metadata and storage on an isolated loopback port:

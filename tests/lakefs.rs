@@ -32,6 +32,7 @@ use opendal_core::OperationContext;
 use opendal_core::Operator;
 use opendal_core::Result;
 use opendal_core::raw::format_authorization_by_basic;
+use opendal_core::raw::percent_encode_path;
 use opendal_http_transport_reqwest::ReqwestTransport;
 use opendal_service_lakefs::Lakefs;
 use opendal_testkit::ReadAction;
@@ -71,6 +72,173 @@ fn expect_status(status: StatusCode, expected: StatusCode, body: &[u8], operatio
         "{operation} returned {status}: {}",
         String::from_utf8_lossy(body)
     );
+}
+
+fn build_operator(
+    endpoint: &str,
+    repository: &str,
+    branch: &str,
+    root: &str,
+    username: &str,
+    password: &str,
+    transport: &HttpTransporter,
+) -> Result<Operator> {
+    let context = OperationContext::new().with_http_transport(transport.clone());
+    Ok(Operator::new(
+        Lakefs::default()
+            .endpoint(endpoint)
+            .repository(repository)
+            .branch(branch)
+            .root(root)
+            .username(username)
+            .password(password),
+    )?
+    .with_context(context))
+}
+
+async fn seed_object(
+    transport: &HttpTransporter,
+    endpoint: &str,
+    repository: &str,
+    branch: &str,
+    auth: &str,
+    key: &str,
+    data: &[u8],
+) -> Result<()> {
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri(format!(
+            "{endpoint}/api/v1/repositories/{repository}/branches/{branch}/objects?path={}",
+            percent_encode_path(key)
+        ))
+        .header(header::AUTHORIZATION, auth)
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .body(Buffer::from(data.to_vec()))
+        .expect("request must build");
+    let resp = transport.send(req).await?;
+    let status = resp.status();
+    let body = resp.into_body().to_bytes().to_vec();
+    expect_status(status, StatusCode::CREATED, &body, "seed object");
+    Ok(())
+}
+
+async fn assert_object_state(
+    transport: &HttpTransporter,
+    endpoint: &str,
+    repository: &str,
+    branch: &str,
+    auth: &str,
+    key: &str,
+    expected: Option<&[u8]>,
+) -> Result<()> {
+    let (status, body) = api_request(
+        transport,
+        Method::GET,
+        &format!(
+            "{endpoint}/api/v1/repositories/{repository}/refs/{branch}/objects?path={}",
+            percent_encode_path(key)
+        ),
+        auth,
+        None,
+    )
+    .await?;
+    match expected {
+        Some(expected) => {
+            assert_eq!(
+                status,
+                StatusCode::OK,
+                "GET {key} returned {status}: {}",
+                String::from_utf8_lossy(&body)
+            );
+            assert_eq!(body, expected, "GET {key} returned different bytes");
+        }
+        None => assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "GET {key} returned {status}: {}",
+            String::from_utf8_lossy(&body)
+        ),
+    }
+    Ok(())
+}
+
+async fn seed_coexistence_tree(
+    transport: &HttpTransporter,
+    endpoint: &str,
+    repository: &str,
+    branch: &str,
+    auth: &str,
+    base: &str,
+) -> Result<()> {
+    for (suffix, data) in [
+        ("a", b"sibling-a".as_slice()),
+        ("a/", b"marker-a".as_slice()),
+        ("a/child", b"child-a".as_slice()),
+        ("ab/e.txt", b"neighbor".as_slice()),
+    ] {
+        seed_object(
+            transport,
+            endpoint,
+            repository,
+            branch,
+            auth,
+            &format!("{base}{suffix}"),
+            data,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+async fn assert_coexistence_preserved(
+    transport: &HttpTransporter,
+    endpoint: &str,
+    repository: &str,
+    branch: &str,
+    auth: &str,
+    base: &str,
+) -> Result<()> {
+    assert_object_state(
+        transport,
+        endpoint,
+        repository,
+        branch,
+        auth,
+        &format!("{base}a"),
+        Some(b"sibling-a"),
+    )
+    .await?;
+    assert_object_state(
+        transport,
+        endpoint,
+        repository,
+        branch,
+        auth,
+        &format!("{base}a/"),
+        None,
+    )
+    .await?;
+    assert_object_state(
+        transport,
+        endpoint,
+        repository,
+        branch,
+        auth,
+        &format!("{base}a/child"),
+        None,
+    )
+    .await?;
+    assert_object_state(
+        transport,
+        endpoint,
+        repository,
+        branch,
+        auth,
+        &format!("{base}ab/e.txt"),
+        Some(b"neighbor"),
+    )
+    .await?;
+    Ok(())
 }
 
 #[tokio::test]
@@ -125,17 +293,15 @@ async fn lakefs_behavior() -> Result<()> {
     .await?;
     expect_status(status, StatusCode::CREATED, &body, "create branch");
 
-    let context = OperationContext::new().with_http_transport(transport.clone());
-    let op = Operator::new(
-        Lakefs::default()
-            .endpoint(&endpoint)
-            .repository(&repository)
-            .branch(&branch)
-            .root(&root)
-            .username(&username)
-            .password(&password),
-    )?
-    .with_context(context);
+    let op = build_operator(
+        &endpoint,
+        &repository,
+        &branch,
+        &root,
+        &username,
+        &password,
+        &transport,
+    )?;
 
     let capability = op.info().capability();
     assert!(capability.stat());
@@ -250,16 +416,17 @@ async fn lakefs_behavior() -> Result<()> {
         ]
     );
 
-    let paged = op
-        .list_with("/")
-        .recursive(true)
-        .limit(2)
+    // Non-recursive listing on data/ with limit(1) exercises the service
+    // lister pagination directly and returns the complete relative key set.
+    let mut paged = op
+        .list_with("data/")
+        .limit(1)
         .await?
         .into_iter()
-        .filter(|entry| entry.metadata().is_file())
         .map(|entry| entry.path().to_string())
         .collect::<Vec<_>>();
-    assert_eq!(paged, recursive);
+    paged.sort();
+    assert_eq!(paged, vec![object_path.to_string(), range_path.to_string()]);
 
     // Delete an object and verify read/stat and listing reflect the removal.
     op.delete(object_path).await?;
@@ -285,6 +452,126 @@ async fn lakefs_behavior() -> Result<()> {
         remaining,
         vec![range_path.to_string(), copy_path.to_string()]
     );
+
+    // lakeFS returns slash-terminated directory markers as objects. Exercise
+    // coexistence with a namesake file, recursive listing self-entry
+    // termination, and deletion of a directory and a configured subroot.
+    let directory_base = format!("dir-{run_id}/");
+    seed_coexistence_tree(
+        &transport,
+        &endpoint,
+        &repository,
+        &branch,
+        &auth,
+        &directory_base,
+    )
+    .await?;
+    let dir_op = build_operator(
+        &endpoint,
+        &repository,
+        &branch,
+        &directory_base,
+        &username,
+        &password,
+        &transport,
+    )?;
+    let dir_top = dir_op
+        .list("/")
+        .await?
+        .into_iter()
+        .map(|entry| (entry.path().to_string(), entry.metadata().mode()))
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(
+        dir_top,
+        BTreeMap::from([
+            ("a".to_string(), EntryMode::FILE),
+            ("a/".to_string(), EntryMode::DIR),
+            ("ab/".to_string(), EntryMode::DIR),
+        ])
+    );
+    let dir_a = dir_op
+        .list("a/")
+        .await?
+        .into_iter()
+        .map(|entry| (entry.path().to_string(), entry.metadata().mode()))
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(
+        dir_a,
+        BTreeMap::from([
+            ("a/".to_string(), EntryMode::DIR),
+            ("a/child".to_string(), EntryMode::FILE),
+        ])
+    );
+    let dir_recursive = dir_op
+        .list_with("a/")
+        .recursive(true)
+        .await?
+        .into_iter()
+        .map(|entry| (entry.path().to_string(), entry.metadata().mode()))
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(dir_recursive, dir_a);
+
+    dir_op.delete_with("a/").recursive(true).await?;
+    assert_coexistence_preserved(
+        &transport,
+        &endpoint,
+        &repository,
+        &branch,
+        &auth,
+        &directory_base,
+    )
+    .await?;
+
+    let subroot_base = format!("sub-{run_id}/");
+    seed_coexistence_tree(
+        &transport,
+        &endpoint,
+        &repository,
+        &branch,
+        &auth,
+        &subroot_base,
+    )
+    .await?;
+    let subroot = format!("{subroot_base}a/");
+    let sub_op = build_operator(
+        &endpoint,
+        &repository,
+        &branch,
+        &subroot,
+        &username,
+        &password,
+        &transport,
+    )?;
+    let sub_expected = BTreeMap::from([
+        ("/".to_string(), EntryMode::DIR),
+        ("child".to_string(), EntryMode::FILE),
+    ]);
+    let sub_entries = sub_op
+        .list("/")
+        .await?
+        .into_iter()
+        .map(|entry| (entry.path().to_string(), entry.metadata().mode()))
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(sub_entries, sub_expected);
+    let sub_recursive = sub_op
+        .list_with("/")
+        .recursive(true)
+        .await?
+        .into_iter()
+        .map(|entry| (entry.path().to_string(), entry.metadata().mode()))
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(sub_recursive, sub_expected);
+
+    sub_op.delete_with("/").recursive(true).await?;
+    assert_coexistence_preserved(
+        &transport,
+        &endpoint,
+        &repository,
+        &branch,
+        &auth,
+        &subroot_base,
+    )
+    .await?;
 
     // Remove the disposable repository; the job-local lakeFS instance is
     // discarded by the test fixture/CI cleanup.

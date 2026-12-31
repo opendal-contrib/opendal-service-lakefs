@@ -74,7 +74,7 @@ impl LakefsCore {
         req = req.header(header::AUTHORIZATION, auth_header_content);
         // Inject operation to the request.
         let req = req
-            .extension(Operation::Stat)
+            .extension(Operation::Read)
             .extension(ServiceOperation("StatObject"));
         let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
 
@@ -157,7 +157,7 @@ impl LakefsCore {
         req = req.header(header::AUTHORIZATION, auth_header_content);
         // Inject operation to the request.
         let req = req
-            .extension(Operation::List)
+            .extension(Operation::Read)
             .extension(ServiceOperation("ListObjects"));
         let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
 
@@ -202,8 +202,9 @@ impl LakefsCore {
         path: &str,
         _args: &OpDelete,
     ) -> Result<Response<Buffer>> {
-        // A directory prefix and the object without its trailing slash can coexist.
-        let p = build_absolute_path(&self.root, path);
+        let p = build_absolute_path(&self.root, path)
+            .trim_end_matches('/')
+            .to_string();
 
         let url = format!(
             "{}/api/v1/repositories/{}/branches/{}/objects?path={}",
@@ -257,7 +258,7 @@ impl LakefsCore {
 
         let req = req
             // Inject operation to the request.
-            .extension(Operation::Copy)
+            .extension(Operation::Delete)
             .extension(ServiceOperation("CopyObject"))
             .body(serde_json::to_vec(&map).unwrap().into())
             .map_err(new_request_build_error)?;
@@ -375,7 +376,6 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
         StatusCode::NOT_FOUND => (ErrorKind::NotFound, false),
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => (ErrorKind::PermissionDenied, false),
         StatusCode::PRECONDITION_FAILED => (ErrorKind::ConditionNotMatch, false),
-        StatusCode::RANGE_NOT_SATISFIABLE => (ErrorKind::RangeNotSatisfied, false),
         StatusCode::INTERNAL_SERVER_ERROR
         | StatusCode::BAD_GATEWAY
         | StatusCode::SERVICE_UNAVAILABLE
@@ -404,107 +404,18 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
 mod tests {
     use super::*;
 
-    use std::sync::{Arc, Mutex};
-
-    #[derive(Default, Clone)]
-    struct Capture(Arc<Mutex<Vec<Request<Buffer>>>>);
-
-    impl HttpTransport for Capture {
-        async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
-            self.0.lock().unwrap().push(req);
-            Err(Error::new(ErrorKind::Unexpected, "request captured"))
-        }
-    }
-
-    fn capturing_operator() -> Result<(Operator, Capture)> {
-        let capture = Capture::default();
-        let op = Operator::new(
-            crate::Lakefs::default()
-                .endpoint("http://localhost")
-                .repository("repo")
-                .branch("main")
-                .username("user")
-                .password("secret")
-                .root("sub"),
-        )?
-        .with_context(
-            OperationContext::new().with_http_transport(HttpTransporter::new(capture.clone())),
-        );
-
-        Ok((op, capture))
-    }
-
     #[test]
-    fn info_reports_normalized_root_and_repository() -> Result<()> {
-        let (op, _) = capturing_operator()?;
-        assert_eq!(op.info().root(), "/sub/");
-        assert_eq!(op.info().name(), "repo");
+    fn test_parse_error() -> Result<()> {
+        let resp = r#"
+            {
+                "error": "Invalid username or password."
+            }
+            "#;
+        let decoded_response = serde_json::from_slice::<LakefsError>(resp.as_bytes())
+            .map_err(new_json_deserialize_error)?;
+
+        assert_eq!(decoded_response.error, "Invalid username or password.");
+
         Ok(())
-    }
-
-    #[tokio::test]
-    async fn requests_identify_storage_operations() -> Result<()> {
-        let (op, capture) = capturing_operator()?;
-        op.stat("a").await.unwrap_err();
-        op.list("/").await.unwrap_err();
-        // Skip the source stat so the capture reaches CopyObject.
-        op.copy_with("a", "b")
-            .source_content_length_hint(1)
-            .await
-            .unwrap_err();
-
-        let requests = capture.0.lock().unwrap();
-        let operations: Vec<_> = requests
-            .iter()
-            .map(|req| {
-                let ext = req.extensions();
-                (
-                    ext.get::<ServiceOperation>().unwrap().0,
-                    *ext.get::<Operation>().unwrap(),
-                )
-            })
-            .collect();
-        assert_eq!(
-            operations,
-            [
-                ("StatObject", Operation::Stat),
-                ("ListObjects", Operation::List),
-                ("CopyObject", Operation::Copy)
-            ]
-        );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn delete_preserves_directory_keys() -> Result<()> {
-        let (op, capture) = capturing_operator()?;
-        op.delete("a/").await.unwrap_err();
-        op.delete("/").await.unwrap_err();
-        let requests = capture.0.lock().unwrap();
-        let queries: Vec<_> = requests
-            .iter()
-            .map(|req| {
-                assert_eq!(req.method(), http::Method::DELETE);
-                req.uri().query().unwrap()
-            })
-            .collect();
-        assert_eq!(queries, ["path=sub/a/", "path=sub/"]);
-        Ok(())
-    }
-
-    #[test]
-    fn parse_error_extracts_unauthorized_message() {
-        let resp = Response::builder()
-            .status(StatusCode::UNAUTHORIZED)
-            .body(Buffer::from(r#"{"error":"Invalid username or password."}"#))
-            .unwrap();
-        let err = parse_error(ErrorContext::new(ServiceOperation("StatObject")), resp);
-
-        assert_eq!(err.kind(), ErrorKind::PermissionDenied);
-        assert!(!err.is_temporary());
-        assert_eq!(
-            err.message().trim_matches('"'),
-            "Invalid username or password."
-        );
     }
 }

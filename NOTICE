@@ -1,1 +1,13 @@
-../../../NOTICE
+Apache OpenDAL
+Copyright 2023-2026 The Apache Software Foundation
+
+This product includes software developed at
+The Apache Software Foundation (http://www.apache.org/).
+
+opendal-service-lakefs is derived from the Apache OpenDAL lakeFS service.
+It is maintained and released independently by community contributors
+outside the Apache Software Foundation (ASF) release process. It is not an
+Apache Software Foundation project, and the ASF does not maintain, audit,
+endorse, provide user support, or handle security/CVE reports for this
+project. Apache OpenDAL, OpenDAL, and Apache are trademarks of the Apache
+Software Foundation.

@@ -17,8 +17,11 @@ description = "Community-supported lakeFS service implementation for Apache Open
 name = "opendal-service-lakefs"
 readme = "README.md"
 
+categories = ["filesystem"]
+documentation = "https://docs.rs/opendal-service-lakefs"
 edition = "2024"
 homepage = "https://github.com/opendal-contrib/opendal-service-lakefs"
+keywords = ["lakefs", "opendal", "storage"]
 license = "Apache-2.0"
 repository = "https://github.com/opendal-contrib/opendal-service-lakefs"
 rust-version = "1.95"

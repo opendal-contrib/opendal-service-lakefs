@@ -1,13 +1,25 @@
-# Apache OpenDAL™ lakeFS Service
+# opendal-service-lakefs
 
 [![CI](https://github.com/opendal-contrib/opendal-service-lakefs/actions/workflows/ci.yml/badge.svg)](https://github.com/opendal-contrib/opendal-service-lakefs/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/opendal-service-lakefs.svg)](https://crates.io/crates/opendal-service-lakefs)
+[![docs.rs](https://docs.rs/opendal-service-lakefs/badge.svg)](https://docs.rs/opendal-service-lakefs)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://github.com/opendal-contrib/opendal-service-lakefs/blob/main/LICENSE)
 
-> **Note:** This project is maintained by the Apache OpenDAL™ PMC as a community-supported out-of-tree component under `opendal-contrib`. It is developed and released independently outside the Apache Software Foundation (ASF) release process. Apache OpenDAL, OpenDAL, and Apache are trademarks of the Apache Software Foundation.
-
 `opendal-service-lakefs` provides access to repositories managed by lakeFS for
-applications built with Apache OpenDAL™.
+applications built with [Apache OpenDAL™](https://opendal.apache.org/).
 
+> **Note:** This project is independently developed, released, and
+> community-maintained outside the Apache Software Foundation (ASF) under
+> `opendal-contrib`. It is derived from the Apache OpenDAL lakeFS service.
+> The Apache OpenDAL PMC does not maintain, audit, endorse, provide user
+> support, or handle security/CVE reports for this project. Apache OpenDAL,
+> OpenDAL, and Apache are trademarks of the Apache Software Foundation.
+
+## Compatibility
+
+| `opendal-service-lakefs` | `opendal-core` |
+| --- | --- |
+| 0.60 | 0.60 |
 
 ## Use with `opendal-core`
 
@@ -17,33 +29,48 @@ Add the split crates directly:
 cargo add opendal-core opendal-service-lakefs
 ```
 
-Pass a configured service builder to `Operator::new`:
+Pass a configured `Lakefs` builder to `Operator::new`:
 
 ```rust
 use opendal_core::{Operator, OperatorRegistry, Result};
-use opendal_service_lakefs::{register_lakefs_service, Lakefs};
+use opendal_service_lakefs::{Lakefs, register_lakefs_service};
 
 fn build_operator(builder: Lakefs) -> Result<Operator> {
     Operator::new(builder)
 }
 
-fn register_for_uri() {
+fn build_from_uri() -> Result<Operator> {
     register_lakefs_service(OperatorRegistry::get());
+    Operator::from_uri((
+        "lakefs://api.example.com/sample-repo/main/data",
+        [("username", "xxx"), ("password", "xxx")],
+    ))
 }
 ```
 
-`register_for_uri` is only needed for scheme-driven construction through
-`Operator::from_uri` or `Operator::via_iter`.
+`register_lakefs_service` registers the `lakefs` URI scheme with the global
+`OperatorRegistry`, enabling scheme-driven construction through
+`Operator::from_uri` and `Operator::via_iter`. Direct construction through
+`Operator::new` does not require registration. In the URI above, the authority
+selects the HTTPS endpoint, the first path segment selects the repository, the
+second selects the branch, and the remaining path becomes the root. Pass
+credentials as `username` and `password` options.
 
 Services that send HTTP requests also require an HTTP transport in
 `OperationContext`. See the
 [`opendal-core` composition example](https://crates.io/crates/opendal-core).
 
+## Configuration
+
+The builder accepts `endpoint`, `repository`, `branch`, `root`, `username`,
+and `password`. `endpoint`, `repository`, `username`, and `password` are
+required. `branch` defaults to `main`, and `root` defaults to `/`.
+
 ## Documentation
 
-- [Service configuration and examples](https://opendal.apache.org/services/lakefs)
 - [Rust API documentation](https://docs.rs/opendal-service-lakefs)
-- [Apache OpenDAL documentation](https://opendal.apache.org/docs/)
+- [crates.io package](https://crates.io/crates/opendal-service-lakefs)
+- [lakeFS HTTP API reference](https://docs.lakefs.io/reference/api.html)
 
 ## License
 

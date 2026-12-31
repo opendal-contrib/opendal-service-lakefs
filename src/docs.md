@@ -1,11 +1,7 @@
-This service will visit the [Lakefs API](https://Lakefs.co/docs/Lakefs_hub/package_reference/hf_api) to access the Lakefs File System.
-Currently, we only support the `model` and `dataset` types of repositories, and operations are limited to reading and listing/stating.
-
-Lakefs doesn't host official HTTP API docs. Detailed HTTP request API information can be found on the [`Lakefs_hub` Source Code](https://github.com/Lakefs/Lakefs_hub).
+This service accesses [lakeFS](https://lakefs.io/) repositories through the
+[lakeFS HTTP API](https://docs.lakefs.io/reference/api.html).
 
 ## Capabilities
-
-Depending on its configuration and the backing system, this service can expose:
 
 - [ ] create_dir
 - [x] stat
@@ -15,7 +11,7 @@ Depending on its configuration and the backing system, this service can expose:
 - [x] list
 - [x] copy
 - [ ] rename
-- [ ] ~~presign~~
+- [ ] presign
 
 Reads support `if_match` and `if_none_match` with an ETag returned by lakeFS.
 The `if_match` check uses the download response ETag before exposing the body.
@@ -26,8 +22,9 @@ Inspect the effective capability set with [`opendal_core::Operator::info`] and
 ## Configuration
 
 Use [`crate::LakefsConfig`] for serializable configuration and this builder's
-methods for direct construction. The field and method documentation defines
-accepted values, defaults, and environment interaction.
+methods for direct construction. `endpoint`, `repository`, `username`, and
+`password` are required. `branch` defaults to `main`, and `root` defaults to
+`/`.
 
 ## Examples
 
@@ -41,9 +38,9 @@ use opendal_service_lakefs::Lakefs;
 #[tokio::main]
 async fn main() -> Result<()> {
     // Create Lakefs backend builder
-    let mut builder = Lakefs::default()
+    let builder = Lakefs::default()
         // set the type of Lakefs endpoint
-        .endpoint("https://whole-llama-mh6mux.us-east-1.lakefscloud.io")
+        .endpoint("https://lakefs.example.com")
         // set the id of Lakefs repository
         .repository("sample-repo")
         // set the branch of Lakefs repository

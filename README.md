@@ -50,11 +50,13 @@ fn build_from_uri() -> Result<Operator> {
 
 `register_lakefs_service` registers the `lakefs` URI scheme with the global
 `OperatorRegistry`, enabling scheme-driven construction through
-`Operator::from_uri` and `Operator::via_iter`. Direct construction through
-`Operator::new` does not require registration. In the URI above, the authority
-selects the HTTPS endpoint, the first path segment selects the repository, the
-second selects the branch, and the remaining path becomes the root. Pass
-credentials as `username` and `password` options.
+`Operator::from_uri`. Direct construction through `Operator::new` does not
+require registration. The service requires a full URI with a repository path;
+a bare `lakefs` scheme is rejected even if a `repository` option is provided.
+In the URI above, the authority selects the HTTPS endpoint, the first path
+segment selects the repository, the second selects the branch, and the
+remaining path becomes the root. Pass credentials as `username` and
+`password` options.
 
 Services that send HTTP requests also require an HTTP transport in
 `OperationContext`. See the

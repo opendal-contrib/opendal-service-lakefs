@@ -35,8 +35,7 @@ use opendal_core::Operator;
 use opendal_core::Result;
 use opendal_service_lakefs::Lakefs;
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn build_operator() -> Result<Operator> {
     // Create Lakefs backend builder
     let builder = Lakefs::default()
         // set the type of Lakefs endpoint
@@ -50,10 +49,11 @@ async fn main() -> Result<()> {
         // set the password for accessing the repository
         .password("xxx");
 
-    let op: Operator = Operator::new(builder)?;
-
-    let stat = op.stat("README.md").await?;
-    println!("{:?}", stat);
-    Ok(())
+    Operator::new(builder)
 }
 ```
+
+This example constructs an operator without performing I/O. Services that send
+HTTP requests require an HTTP transport in [`opendal_core::OperationContext`]
+before calling operations such as `stat` or `read`. See the
+[`opendal-core` composition example](https://crates.io/crates/opendal-core).
